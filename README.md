@@ -4,6 +4,58 @@
 
 [Спецификация и ограничения](docs/specification.md) · [Контракт OpenAPI 3 для импорта в Postman или Swagger Editor](docs/openapi.json)
 
+## Архитектура
+
+Проект собирается в шесть Spring Boot-приложений. REST-запросы клиента проходят через API Gateway. Шлюз проверяет access-токен для защищённых маршрутов и направляет запрос сервису, который отвечает за ресурс. Изменения, затрагивающие несколько сервисов, распространяются через Kafka.
+
+```mermaid
+flowchart LR
+    client["Клиент / Swagger UI"] -->|HTTP| gw["API Gateway"]
+    gw -->|/auth, /users| users["User Service · профили и токены"]
+    gw -->|/cars| cars["Car Service · каталог и статус машин"]
+    gw -->|/booking| booking["Booking Service · периоды и стоимость аренды"]
+    gw -->|/payments| payments["Payment Service · счета и оплата"]
+    booking <--> kafka["Kafka"]
+    payments <--> kafka
+    kafka --> cars
+    kafka --> notify["Notification Service"]
+    notify -->|SMTP| mail["Mailpit"]
+    notify -->|STOMP| subscriber["Подписчик уведомлений"]
+```
+
+В локальном стенде один экземпляр PostgreSQL обслуживает четыре отдельные базы. User Service хранит пользователей и refresh-токены в `users`, Car Service ведёт каталог в `cars`, Booking Service записывает брони в `bookingdb`, Payment Service хранит счета в `payments`. Каждый из этих сервисов применяет миграции к своей базе.
+
+Например, `POST /booking` возвращает `202 Accepted` после создания брони. Booking Service публикует запрос на выставление счёта в `payment.requests`. Payment Service создаёт счёт и публикует `payment.new`. Это событие читают два сервиса: Booking Service добавляет `paymentId` к брони, а Notification Service отправляет уведомление. Поэтому в первом ответе на создание брони `paymentId` может быть пустым.
+
+### Как устроен код
+
+Сервисы пользователей, автомобилей, бронирования и платежей разделены на четыре Maven-модуля. На примере [booking-service](booking-service):
+
+| Модуль | Что в нём искать |
+| --- | --- |
+| [booking-web](booking-service/booking-web) | REST-контроллеры, входные и выходные DTO, проверка HTTP-запросов и точка запуска сервиса. |
+| [booking-application](booking-service/booking-application) | Сценарии создания и завершения брони, расчёт стоимости, отмена по тайм-ауту и публикация событий. |
+| [booking-domain](booking-service/booking-domain) | Модель брони, доменные события и интерфейс репозитория `BookingRepository`. |
+| [booking-infrastructure](booking-service/booking-infrastructure) | Реализация репозитория, JPA-сущности, SQL-миграции и обработчики входящих событий об оплате. |
+
+[common-module](common-module) собирается в библиотеку с общими DTO, типами событий, статусами и классами для работы с JWT. [API Gateway](api-gateway) и [Notification Service](notification-service) собираются как отдельные приложения без такого деления на слои.
+
+## Инструменты и их назначение
+
+| Инструмент | Для чего используется в проекте |
+| --- | --- |
+| Java 21, Spring Boot, Maven | На Java написаны сервисы. Spring Boot запускает каждый из них как самостоятельное приложение, Maven собирает модули в порядке зависимостей, выполняет тесты и упаковывает исполняемые JAR. |
+| Spring Cloud Gateway, WebFlux | Принимают HTTP-запросы на порту 8081 и маршрутизируют их к четырём REST-сервисам. |
+| Spring MVC, Jakarta Validation | Контроллеры принимают JSON и проверяют входные DTO, например даты начала и окончания аренды. |
+| Spring Security, JJWT | Spring Security проверяет права пользователя и доступ к ресурсу. JJWT подписывает и проверяет JWT. |
+| PostgreSQL 16, Spring Data JPA, Hibernate | PostgreSQL хранит данные и запрещает пересечение активных броней одной машины. Spring Data JPA предоставляет репозитории, Hibernate связывает Java-сущности с таблицами. |
+| Flyway | При старте сервиса последовательно применяет версионные SQL-миграции, включая ограничение на пересечение периодов. |
+| Apache Kafka, Spring Kafka, ZooKeeper | Kafka передаёт события между сервисами. Код публикует их через `KafkaTemplate` и принимает через `@KafkaListener`. ZooKeeper координирует брокер в конфигурации Compose. |
+| Spring Mail, Mailpit, WebSocket/STOMP и SockJS | Сервис уведомлений отправляет письма через SMTP в локальный Mailpit и публикует сообщения для подписчиков `/topic/notifications`. SockJS предоставляет клиенту транспорт для STOMP-соединения. |
+| OpenAPI 3, springdoc, Swagger UI | OpenAPI описывает контракт. На шлюзе springdoc предоставляет Swagger UI, который загружает общий контракт и позволяет выполнить запрос с токеном пользователя. |
+| JUnit 5, Mockito | Модульные тесты проверяют бизнес-правила. Mockito подменяет зависимости, например репозиторий и Kafka, поэтому для этих тестов не требуется запускать контейнеры. |
+| Docker Compose | Запускает шесть приложений и инфраструктуру в общей сети, подключает тома для данных и публикует локальные порты шлюза, уведомлений и почтового интерфейса. |
+
 ## Запуск с нуля
 
 Нужны Git, JDK 21, Maven 3.9 и работающий Docker Engine в режиме Linux-контейнеров с Compose v2. Сборка скачивает библиотеки из Maven Central, Compose загружает образы при первом запуске. Для клонирования нужен доступ к репозиторию.
