@@ -1,6 +1,11 @@
 server:
   port: 8081
 
+springdoc:
+  swagger-ui:
+    url: /openapi.json
+    validator-url: none
+
 spring:
   main:
     web-application-type: reactive

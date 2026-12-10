@@ -46,37 +46,11 @@ docker compose --env-file .env -f docker/docker-compose.yml ps
 
 При первом старте PostgreSQL создаст четыре базы, Flyway применит миграции, а сервисы подключатся к Kafka. После запуска откройте [каталог автомобилей](http://localhost:8081/cars). На новой базе ответом будет `[]` и HTTP 200. [Проверка шлюза](http://localhost:8081/actuator/health) показывает состояние самого шлюза. Письма появляются в [локальном почтовом ящике Mailpit](http://localhost:8025).
 
-## Первая аренда в PowerShell
+## Swagger UI
 
-Команды создают нового клиента и автомобиль. Первый запрос к бронированию возвращает `202`. Идентификатор счёта появится после обработки события Kafka.
+После запуска проекта откройте [Swagger UI](http://localhost:8081/swagger-ui.html). В нём собраны все 30 операций API с параметрами, схемами запросов и ответов. Чтобы попробовать публичный запрос, выберите `GET /cars`, нажмите **Try it out**, затем **Execute**.
 
-```powershell
-$api = 'http://localhost:8081'
-$suffix = [guid]::NewGuid().ToString('N').Substring(0,8)
-$user = @{ email = "client-$suffix@example.org"; username = "client-$suffix"; password = [guid]::NewGuid().ToString('N') }
-$tokens = Invoke-RestMethod "$api/users/register" -Method Post -ContentType application/json -Body ($user | ConvertTo-Json)
-$auth = @{ Authorization = "Bearer $($tokens.accessToken)" }
-$vehicle = @{ make = 'Toyota'; model = 'Camry'; plateNumber = "T-$suffix" }
-$car = Invoke-RestMethod "$api/cars" -Method Post -Headers $auth -ContentType application/json -Body ($vehicle | ConvertTo-Json)
-$from = [DateTime]::UtcNow.AddDays(1)
-$period = @{ carId = $car.id; rentFrom = $from.ToString('o'); rentTo = $from.AddHours(2).ToString('o') }
-$booking = Invoke-RestMethod "$api/booking" -Method Post -Headers $auth -ContentType application/json -Body ($period | ConvertTo-Json)
-$url = "$api/booking/$($booking.id)"
-function Wait-Booking($field, $expected) {
-    for ($i = 0; $i -lt 60; $i++) {
-        $current = Invoke-RestMethod $url -Headers $auth
-        if ($current.$field -and (!$expected -or $current.$field -eq $expected)) { return $current }
-        Start-Sleep 1
-    }
-    throw "Состояние бронирования не обновилось за 60 секунд: $field"
-}
-$booking = Wait-Booking 'paymentId' $null
-Invoke-RestMethod "$api/payments/$($booking.paymentId)/pay" -Method Post -Headers $auth
-$booking = Wait-Booking 'status' 'PAID'
-Invoke-RestMethod "$url/finish" -Method Post -Headers $auth
-```
-
-В ответе на последний запрос ожидается статус `COMPLETED`. Для двух часов сумма составит `2000`. История пользователя доступна по `GET /booking/history/me`.
+Для защищённых операций выполните `POST /users/register` или `POST /auth/login`. Скопируйте `accessToken` из ответа, нажмите **Authorize** и вставьте токен без префикса `Bearer`.
 
 ## Логи и остановка
 
