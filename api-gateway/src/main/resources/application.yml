@@ -1,0 +1,44 @@
+server:
+  port: 8081
+
+spring:
+  main:
+    web-application-type: reactive
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      routes:
+        - id: auth-service
+          uri: "${USER_SERVICE_URL:http://localhost:8082}"
+          predicates:
+            - Path=/auth/**
+        - id: user-service
+          uri: "${USER_SERVICE_URL:http://localhost:8082}"
+          predicates:
+            - Path=/users/**
+        - id: car-service
+          uri: "${CAR_SERVICE_URL:http://localhost:8083}"
+          predicates:
+            - Path=/cars/**
+        - id: booking-service
+          uri: "${BOOKING_SERVICE_URL:http://localhost:8084}"
+          predicates:
+            - Path=/booking/**
+        - id: payment-service
+          uri: "${PAYMENT_SERVICE_URL:http://localhost:8085}"
+          predicates:
+            - Path=/payments/**
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss} [%X{requestId}] %-5level %logger{36} - %msg%n"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: gateway,health,info
+
+jwt:
+  secret: "${JWT_SECRET}"
